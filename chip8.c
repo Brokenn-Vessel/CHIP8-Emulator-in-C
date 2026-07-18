@@ -3,6 +3,22 @@
 #include <stdint.h>
 #include <SDL2/SDL.h>
 
+/*
+    00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 
+    00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+    00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+    00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+    00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+    00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+    00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+    00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+    00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+    .
+    .
+    .00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+
+*/
+
 #define u8 uint8_t
 #define i8 int8_t
 #define u16 uint16_t
@@ -123,6 +139,8 @@ void init_chip8(CHIP8* chip8) {
 
     chip8->PC = 0x200 ;
 
+
+    chip8->display_buffer[1][2] = 1 ;
 }
 
 // Load Program
@@ -179,7 +197,8 @@ void draw_screen(CHIP8* chip8, Screen* screen) {
     for(int row = 0; row < RESOLUTION_HEIGHT; row++) {
         for(int col = 0; col < RESOLUTION_WIDTH; col++) {
             if(chip8->display_buffer[row][col] == 1) {
-                int x = col * PIXEL_WIDTH , y = row * PIXEL_WIDTH ;
+                int y = row * PIXEL_WIDTH ;
+                int x = col * PIXEL_WIDTH ;
     
                 SDL_Rect rect = {x, y, PIXEL_WIDTH, PIXEL_WIDTH} ;
                 SDL_SetRenderDrawColor(screen->renderer, screen->fg_color.r, screen->fg_color.g, screen->fg_color.b, screen->fg_color.a) ;
@@ -187,6 +206,72 @@ void draw_screen(CHIP8* chip8, Screen* screen) {
             }
         }
     }
+}
+
+
+void instruction_cycle(CHIP8* chip8, Screen* screen) {
+
+    // Fetch
+    u16 opcode = (chip8->memory[chip8->PC] << 8) | (chip8->memory[chip8->PC + 1]) ;
+    chip8->PC += 2 ;
+
+    u16 nnn = opcode & 0xfff ;
+    u16 nn = opcode & 0xff ;
+    u16 n = opcode & 0x0f ;
+
+    u16 x = (opcode & 0x0f00) >> 8 ;
+    u16 y = (opcode & 0x00f0) >> 4 ;
+    
+    switch(opcode >> 12) {
+
+        case 0x00 :
+            if(nnn == 0xe0) {
+                memset(chip8->display_buffer, 0, sizeof(u8) * 64 * 32) ;
+            }
+            break ;
+
+        case 0x01 :
+            chip8->stack[chip8->SP++] = chip8->PC ;
+            chip8->PC = nnn ;
+
+            break ;
+
+        case 0x06 :
+            chip8->V[x] = nn ;
+
+            break ;
+
+        case 0x07 :
+            chip8->V[x] += nn ;
+            break ;
+
+        case 0x0a :
+            chip8->I = nnn ;
+            break ;
+
+        case 0x0d :
+            chip8->V[F] = 0 ;
+            for(int i=0; i<n; i++) {
+                u8 sprite = chip8->memory[chip8->I + i] ;
+
+                int row = (chip8->V[y] + i) % RESOLUTION_HEIGHT ;
+                
+                for(int j=0; j<8; j++){
+                    int col = (chip8->V[x] + j) % RESOLUTION_WIDTH ;
+                    if(sprite & (0x80 >> j)) {
+                        chip8->display_buffer[chip8->V[y] + i][chip8->V[x] + j] ^= 1 ;
+                        if(chip8->display_buffer[chip8->V[y] + i][chip8->V[x] + j] == 0) {
+                            chip8->V[F] = 1 ;
+                        }
+                    }
+                }
+            }
+            break ;
+
+    }
+
+    // Decode and Execute
+    
 }
 
 // ------------------------------------------------------------- main ------------------------------------------------------------
@@ -229,21 +314,19 @@ int main(int argc, char* argv[]) {
 
     while(chip8->emulator_status == EMULATOR_RUNNING) {
         handle_events(screen, chip8) ;
-
+        instruction_cycle(chip8, screen) ;
         clear_screen(screen) ;
         draw_screen(chip8, screen) ;
         SDL_RenderPresent(screen->renderer) ;
 
-        SDL_Delay(16) ;
+        SDL_Delay(16.66667) ;
     }
-
+    // instruction_cycle(chip8, screen) ;
 
     // cleanup
     destroy_screen(screen) ;
 
     return 0 ;
-
-    printf("%d", sizeof(unsigned char)) ;
 }
 
 // --------------------------------------------------------------***--------------------------------------------------------------
