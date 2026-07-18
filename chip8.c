@@ -4,7 +4,9 @@
 #include <SDL2/SDL.h>
 
 #define u8 uint8_t
+#define i8 int8_t
 #define u16 uint16_t
+#define i16 int16_t
 #define u32 uint32_t
 
 #define SCREEN_WIDTH 640
@@ -12,6 +14,7 @@
 #define PIXEL_WIDTH 10
 #define RESOLUTION_WIDTH 64
 #define RESOLUTION_HEIGHT 32
+#define FONTSET_SIZE 80
 
 typedef enum {
     EMULATOR_QUIT,
@@ -19,19 +22,59 @@ typedef enum {
     EMULATOR_PAUSE
 } emulator_status ;
 
+const u8 fontset[FONTSET_SIZE] = {
+	0xF0, 0x90, 0x90, 0x90, 0xF0,		// 0
+	0x20, 0x60, 0x20, 0x20, 0x70,		// 1
+	0xF0, 0x10, 0xF0, 0x80, 0xF0,		// 2
+	0xF0, 0x10, 0xF0, 0x10, 0xF0,		// 3
+	0x90, 0x90, 0xF0, 0x10, 0x10,		// 4
+	0xF0, 0x80, 0xF0, 0x10, 0xF0,		// 5
+	0xF0, 0x80, 0xF0, 0x90, 0xF0,		// 6
+	0xF0, 0x10, 0x20, 0x40, 0x40,		// 7
+	0xF0, 0x90, 0xF0, 0x90, 0xF0,		// 8
+	0xF0, 0x90, 0xF0, 0x10, 0xF0,		// 9
+	0xF0, 0x90, 0xF0, 0x90, 0x90,		// A
+	0xE0, 0x90, 0xE0, 0x90, 0xE0,		// B
+	0xF0, 0x80, 0x80, 0x80, 0xF0,		// C
+	0xE0, 0x90, 0x90, 0x90, 0xE0,		// D
+	0xF0, 0x80, 0xF0, 0x80, 0xF0,		// E
+	0xF0, 0x80, 0xF0, 0x80, 0x80		// F
+};
+
+typedef enum {
+    A = 10, B, C, D, E, F
+} dec_value ;
+
+typedef struct {
+    u8 r, g, b, a ;
+} Color ;
+
 typedef struct {
     SDL_Window* window ;
     SDL_Renderer* renderer ;
     SDL_Event event ;
+
+    Color fg_color ;
+    Color bg_color ;
+
 } Screen ; 
 
 typedef struct {
-    uint8_t emulator_status ;
-    uint8_t display_buffer[32][64] ;
+    u8 emulator_status ;
+    u8 memory[4096] ;
+    u16 stack[16] ;
+    u8 SP ;
+    u16 I ;
+    u8 V[16] ;
+    u16 PC ;
+    u8 DT ;
+    u8 ST ;
+
+    u8 display_buffer[32][64] ;
 } CHIP8 ;
 
 //Initialize window, renderer and event
-int init_screen(Screen *screen) {
+int init_screen(Screen *screen, Color fgc, Color bgc) {
 
     SDL_Window* window = SDL_CreateWindow("CHIP8", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_WIDTH, SCREEN_HEIGHT, 0) ;
 
@@ -57,18 +100,46 @@ int init_screen(Screen *screen) {
     screen->window = window ;
     screen->renderer = renderer ;
 
+    screen->bg_color = bgc ;
+    screen->fg_color = fgc ;
+
     return 1 ;
 }
 
 //Initialize the structure of the chip8 i.e., memory, flags, registers
 void init_chip8(CHIP8* chip8) {
     chip8->emulator_status = EMULATOR_RUNNING ;
-    memset(chip8->display_buffer, 0, sizeof(uint8_t)*64*32) ; 
+
+    memset(chip8->display_buffer, 0, sizeof(u8) * 64 * 32) ;
+    memset(chip8->stack, 0, 24 * sizeof(u16)) ;
+    memset(chip8->V, 0, 16 * sizeof(u8)) ;
+    chip8->SP = 0x00 ;
+    chip8->I = 0x00 ;
+    chip8->DT = 0x00 ;
+    chip8->ST = 0x00 ;
+
+    // load_fonts()
+    memcpy(&chip8->memory[0x050], fontset, sizeof(fontset)) ;
+
+    chip8->PC = 0x200 ;
+
+}
+
+// Load Program
+int load_program(const char* filename, CHIP8* chip8) {
+    FILE* file_ptr = fopen(filename, "rb") ;
+    if(file_ptr == NULL){
+        printf("Failed to read file! Filename : %s \n", filename) ;
+    }
+
+    size_t file_size = fread(&chip8->memory[0x200], 1, 4096 - 0x200, file_ptr) ;
+    printf("%s loaded in Memory, Size : %dB \n", filename, file_size) ;
+
+    fclose(file_ptr) ;
 }
 
 // Initialize SDL2
-int init_sdl()
-{
+int init_sdl() {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) < 0) {
         printf("SDL could not initialize! SDL_Error: %s\n", SDL_GetError());
         return 0;
@@ -97,8 +168,8 @@ void handle_events(Screen* screen, CHIP8* chip8) {
 }
 
 // clear screen 
-void clear_screen(Screen* screen, int r, int g, int b, int a) {
-    SDL_SetRenderDrawColor(screen->renderer, r, g, b, a) ;
+void clear_screen(Screen* screen){
+    SDL_SetRenderDrawColor(screen->renderer, screen->bg_color.r, screen->bg_color.g, screen->bg_color.b, screen->bg_color.a) ;
     SDL_RenderClear(screen->renderer) ;
 }
 
@@ -111,7 +182,7 @@ void draw_screen(CHIP8* chip8, Screen* screen) {
                 int x = col * PIXEL_WIDTH , y = row * PIXEL_WIDTH ;
     
                 SDL_Rect rect = {x, y, PIXEL_WIDTH, PIXEL_WIDTH} ;
-                SDL_SetRenderDrawColor(screen->renderer, 255, 255, 255, 255) ;
+                SDL_SetRenderDrawColor(screen->renderer, screen->fg_color.r, screen->fg_color.g, screen->fg_color.b, screen->fg_color.a) ;
                 SDL_RenderFillRect(screen->renderer, &rect) ;
             }
         }
@@ -120,31 +191,59 @@ void draw_screen(CHIP8* chip8, Screen* screen) {
 
 // ------------------------------------------------------------- main ------------------------------------------------------------
 
-int main() {
+int main(int argc, char* argv[]) {
+
+    char* rom = NULL ;
+    if(argc < 2) {
+        rom = "IBM.ch8" ;
+    }
+    else {
+        rom = argv[1] ;
+    }
+    Color fgc = (Color){
+        .r = 255,
+        .b = 255,
+        .g = 255,
+        .a = 255
+    } ;
+
+    Color bgc = (Color){
+        .r = 0,
+        .g = 0,
+        .b = 0,
+        .a = 255
+    } ;
     // Initialize SDL2
     if(init_sdl() == 0) return 0 ;
 
     // Initialize Screen
     Screen screen[1];
-    if(init_screen(screen) == 0) return 0 ;
+    if(init_screen(screen,fgc, bgc) == 0) return 0 ;
 
     // Initialize Chip8
     CHIP8 chip8[1] ;
     init_chip8(chip8) ;
 
+    // Load file
+    load_program(rom, chip8) ;
+
     while(chip8->emulator_status == EMULATOR_RUNNING) {
         handle_events(screen, chip8) ;
 
-        clear_screen(screen, 0, 0, 0, 255) ;
+        clear_screen(screen) ;
         draw_screen(chip8, screen) ;
         SDL_RenderPresent(screen->renderer) ;
 
+        SDL_Delay(16) ;
     }
+
 
     // cleanup
     destroy_screen(screen) ;
 
     return 0 ;
+
+    printf("%d", sizeof(unsigned char)) ;
 }
 
 // --------------------------------------------------------------***--------------------------------------------------------------
