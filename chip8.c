@@ -671,7 +671,7 @@ int main(int argc, char* argv[]) {
         // screen->draw = 0 ;
         SDL_RenderPresent(screen->renderer) ;
 
-        // SDL_Delay(16.66667) ;
+        SDL_Delay(16.66667) ;
     }
     // instruction_cycle(chip8, screen) ;
 
